@@ -78,10 +78,36 @@ The title is required only for an empty step: a step from a template takes the n
 <#list template_list as item>
 <template id="wizard_template_preview_${item.code}"><div class="card-body d-flex gap-3"><@stepTemplatePreviewContent item=item description=(template_descriptions[item.code])!'' preview=(template_previews[item.code])!'' /></div></template>
 </#list>
+<@lightbox selector='.wizard-template-lightbox' />
 <script>
 // Shows the fields of the chosen content of each step (title and description, or a step template); the title is required only for an empty step.
-// The preview of the template chosen in the drop-down list (thumbnail, description and fields) is shown under it.
-document.querySelectorAll( '.wizard-step-block' ).forEach( ( block ) => {
+// The preview of the template chosen in the drop-down list (thumbnail, description and fields) is shown under it; its thumbnail opens in the
+// lightbox viewer (one album per step), with the name and the description of the template as caption.
+const lightboxSelector = '.wizard-template-lightbox';
+// Wraps the thumbnail of a copied preview in a link to the viewer and returns the link, or null when the template has no thumbnail
+const linkThumbnail = ( fragment, group ) => {
+    const img = fragment.querySelector( 'img' );
+    if ( !img ) {
+        return null;
+    }
+    const link = document.createElement( 'a' );
+    link.href = img.getAttribute( 'src' );
+    link.className = lightboxSelector.substring( 1 ) + ' flex-shrink-0 align-self-start';
+    link.dataset.group = group;
+    const title = fragment.querySelector( '.fw-bold' );
+    const description = fragment.querySelector( '.text-secondary.small' );
+    if ( title ) {
+        link.dataset.title = title.textContent.trim( );
+        link.setAttribute( 'aria-label', link.dataset.title );
+    }
+    if ( description ) {
+        link.dataset.description = description.textContent.trim( );
+    }
+    img.replaceWith( link );
+    link.append( img );
+    return link;
+};
+document.querySelectorAll( '.wizard-step-block' ).forEach( ( block, index ) => {
     const update = () => {
         const fromTemplate = block.querySelector( '[data-wizard-type="template"]' ).checked;
         block.querySelector( '.wizard-template-fields' ).classList.toggle( 'd-none', !fromTemplate );
@@ -90,10 +116,25 @@ document.querySelectorAll( '.wizard-step-block' ).forEach( ( block ) => {
     };
     const select = block.querySelector( '[data-wizard-template]' );
     const preview = block.querySelector( '.wizard-template-preview' );
+    let link = null;
     const showPreview = () => {
+        // The viewer starts when the page is loaded and binds the links present then; a link added or removed later is told to it
+        const lightbox = window.luteceLightboxes && window.luteceLightboxes[lightboxSelector];
+        if ( link && lightbox ) {
+            try {
+                lightbox.remove( link );
+            } catch ( e ) {
+                // The link was not bound yet: nothing to remove
+            }
+        }
         const source = document.getElementById( 'wizard_template_preview_' + select.value );
-        preview.replaceChildren( ...( source ? [ source.content.cloneNode( true ) ] : [ ] ) );
+        const fragment = source ? source.content.cloneNode( true ) : null;
+        link = fragment ? linkThumbnail( fragment, 'wizard-step-' + index ) : null;
+        preview.replaceChildren( ...( fragment ? [ fragment ] : [ ] ) );
         preview.classList.toggle( 'd-none', !source );
+        if ( link && lightbox ) {
+            lightbox.add( link );
+        }
     };
     block.querySelectorAll( '[data-wizard-type]' ).forEach( ( radio ) => radio.addEventListener( 'change', update ) );
     select.addEventListener( 'change', showPreview );
