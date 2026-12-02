@@ -33,13 +33,20 @@
  */
 package fr.paris.lutece.plugins.forms.modules.wizard.service;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
 
 import fr.paris.lutece.plugins.forms.business.Form;
 import fr.paris.lutece.plugins.forms.business.FormHome;
@@ -52,14 +59,21 @@ import fr.paris.lutece.plugins.forms.business.TransitionHome;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.FormWizardDraft;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.WizardStepDraft;
 import fr.paris.lutece.plugins.forms.service.FormBuilderException;
+import fr.paris.lutece.plugins.forms.exception.FormJsonImportException;
 import fr.paris.lutece.plugins.forms.service.FormBuilderService;
+import fr.paris.lutece.plugins.forms.service.FormsResourceIdService;
 import fr.paris.lutece.plugins.forms.service.StepService;
 import fr.paris.lutece.plugins.forms.service.cache.FormsCacheService;
+import fr.paris.lutece.plugins.forms.service.json.FormJsonService;
 import fr.paris.lutece.plugins.forms.service.json.IStepTemplateProvider;
 import fr.paris.lutece.plugins.forms.service.json.StepTemplatePreview;
 import fr.paris.lutece.api.user.User;
+import fr.paris.lutece.portal.business.user.AdminUser;
 import fr.paris.lutece.portal.service.accesscontrol.AccessControlService;
 import fr.paris.lutece.portal.service.i18n.I18nService;
+import fr.paris.lutece.portal.service.rbac.RBACService;
+import fr.paris.lutece.portal.service.workflow.WorkflowService;
+import fr.paris.lutece.portal.service.workgroup.AdminWorkgroupService;
 import fr.paris.lutece.util.ReferenceItem;
 import fr.paris.lutece.util.ReferenceList;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -79,6 +93,8 @@ public class FormWizardService
     private static final String MESSAGE_ERROR_STEP_TITLE_SIZE = "module.forms.wizard.message.error.stepTitleSize";
     private static final String MESSAGE_ERROR_STEP_DESCRIPTION_SIZE = "module.forms.wizard.message.error.stepDescriptionSize";
     private static final String MESSAGE_ERROR_TEMPLATE_NOT_FOUND = "module.forms.wizard.message.error.templateNotFound";
+    private static final String MESSAGE_ERROR_COPY = "module.forms.wizard.message.error.copy";
+    private static final String LABEL_COPY_TITLE = "forms.copyForm.title";
     private static final String LABEL_FIRST_STEP = "module.forms.wizard.steps.sectionFirst";
     private static final String LABEL_SINGLE_STEP = "module.forms.wizard.steps.sectionSingle";
     private static final String LABEL_LAST_STEP = "module.forms.wizard.steps.sectionLast";
@@ -93,6 +109,154 @@ public class FormWizardService
     private FormsCacheService _formsCacheService;
     @Inject
     private AccessControlService _accessControlService;
+    @Inject
+    private BreadcrumbAccordionConfigService _breadcrumbAccordionConfigService;
+    @Inject
+    private WorkflowService _workflowService;
+    @Inject
+    private FormJsonService _formJsonService;
+
+    /**
+     * The workflows the user can give a form, as offered by the forms creation screen: the first item stands for none
+     *
+     * @param user
+     *            the user creating the form
+     * @param locale
+     *            the locale of the labels
+     * @return the workflows, empty when no workflow service is installed
+     */
+    public ReferenceList getWorkflows( User user, Locale locale )
+    {
+        ReferenceList list = _workflowService.isAvailable( ) ? _workflowService.getWorkflowsEnabled( user, locale ) : null;
+        return list != null ? list : new ReferenceList( );
+    }
+
+    /**
+     * Tells whether a workflow can be given by the user: none (0 or less) always can, another one only if it is offered to the user
+     *
+     * @param nIdWorkflow
+     *            the workflow, 0 or less for none
+     * @param user
+     *            the user creating the form
+     * @param locale
+     *            the locale of the labels
+     * @return true if the workflow can be given
+     */
+    public boolean isWorkflowOffered( int nIdWorkflow, User user, Locale locale )
+    {
+        if ( nIdWorkflow <= 0 )
+        {
+            return true;
+        }
+        String strId = String.valueOf( nIdWorkflow );
+        return getWorkflows( user, locale ).stream( ).anyMatch( item -> strId.equals( item.getCode( ) ) );
+    }
+
+    /**
+     * The forms the user can copy, as the copy action of the forms list allows it: the forms of their workgroups they may modify
+     *
+     * @param user
+     *            the user creating the form
+     * @return the forms, by title
+     */
+    public ReferenceList getCopyableForms( User user )
+    {
+        ReferenceList list = new ReferenceList( );
+        FormHome.getFormList( ).stream( ).filter( form -> isCopyable( form, user ) ).sorted( Comparator.comparing( Form::getTitle, String.CASE_INSENSITIVE_ORDER ) )
+                .forEach( form -> list.addItem( form.getId( ), form.getTitle( ) ) );
+        return list;
+    }
+
+    /**
+     * Tells whether the user can copy a form
+     *
+     * @param nIdForm
+     *            the form
+     * @param user
+     *            the user creating the form
+     * @return true if the form exists and the user can copy it
+     */
+    public boolean isCopyable( int nIdForm, User user )
+    {
+        return nIdForm > 0 && isCopyable( FormHome.findByPrimaryKey( nIdForm ), user );
+    }
+
+    /**
+     * Fills the draft with the settings of the form to copy, the ones still available to the user: the title of the copy, the description, the
+     * breadcrumb, the workgroup, the workflow, the access control, the restrictions and the end message. The availability dates are left empty, as by the
+     * copy of the forms list. The title is the source title when the "copy of" label cannot be read.
+     *
+     * @param draft
+     *            the wizard draft
+     * @param nIdSourceForm
+     *            the form to copy, which the user can copy
+     * @param user
+     *            the user creating the form
+     * @param locale
+     *            the locale of the labels
+     */
+    public void prefillFromSource( FormWizardDraft draft, int nIdSourceForm, AdminUser user, Locale locale )
+    {
+        Form source = FormHome.findByPrimaryKey( nIdSourceForm );
+        draft.setIdSourceForm( nIdSourceForm );
+        Form form = draft.getForm( );
+        String strCopyTitle = I18nService.getLocalizedString( LABEL_COPY_TITLE, new Object [ ] {
+                source.getTitle( )
+        }, locale );
+        form.setTitle( StringUtils.left( StringUtils.defaultIfBlank( strCopyTitle, source.getTitle( ) ), MAX_SIZE ) );
+        form.setDescription( source.getDescription( ) );
+        form.setBreadcrumbName( source.getBreadcrumbName( ) );
+        if ( AdminWorkgroupService.getUserWorkgroups( user, locale ).stream( ).anyMatch( item -> item.getCode( ).equals( source.getWorkgroup( ) ) ) )
+        {
+            form.setWorkgroup( source.getWorkgroup( ) );
+        }
+        form.setIdWorkflow( isWorkflowOffered( source.getIdWorkflow( ), user, locale ) ? Math.max( source.getIdWorkflow( ), 0 ) : 0 );
+        form.setAuthentificationNeeded( source.isAuthentificationNeeded( ) );
+        form.setOneResponseByUser( source.isOneResponseByUser( ) );
+        form.setDisplaySummary( source.isDisplaySummary( ) );
+        form.setAvailabilityStartDate( null );
+        form.setAvailabilityEndDate( null );
+        if ( _accessControlService.isAvailable( ) )
+        {
+            int nIdAccessControl = _accessControlService.findAccessControlForResource( nIdSourceForm, Form.RESOURCE_TYPE );
+            draft.setIdAccessControl( isAccessControlOffered( nIdAccessControl, user, locale ) ? nIdAccessControl : -1 );
+        }
+        FormMessage sourceMessage = FormMessageHome.findByForm( nIdSourceForm );
+        if ( sourceMessage != null )
+        {
+            draft.getFormMessage( ).setEndMessageDisplay( sourceMessage.getEndMessageDisplay( ) );
+            draft.getFormMessage( ).setEndMessage( sourceMessage.getEndMessage( ) );
+        }
+    }
+
+    /**
+     * The steps of a form in the order a user goes through them: from the initial step along the transitions, by priority, then the steps no transition
+     * reaches
+     *
+     * @param nIdForm
+     *            the form
+     * @return the identifiers of the steps
+     */
+    public List<Integer> findStepsInOrder( int nIdForm )
+    {
+        Set<Integer> setIdSteps = new LinkedHashSet<>( );
+        Deque<Integer> queue = new ArrayDeque<>( );
+        Step initialStep = StepHome.getInitialStep( nIdForm );
+        if ( initialStep != null )
+        {
+            queue.add( initialStep.getId( ) );
+        }
+        while ( !queue.isEmpty( ) )
+        {
+            int nIdStep = queue.poll( );
+            if ( setIdSteps.add( nIdStep ) )
+            {
+                TransitionHome.getTransitionsListFromStep( nIdStep ).forEach( transition -> queue.add( transition.getNextStep( ) ) );
+            }
+        }
+        StepHome.getStepsListByForm( nIdForm ).forEach( step -> setIdSteps.add( step.getId( ) ) );
+        return new ArrayList<>( setIdSteps );
+    }
 
     /**
      * The access controls the user can link to a form, as offered by the forms creation screen: the first item, -1, stands for none
@@ -214,42 +378,46 @@ public class FormWizardService
     }
 
     /**
-     * Creates the form described by the draft: the form, its messages, its link to an access control, its steps and the transitions linking them in order.
-     * Everything is created or nothing.
+     * Creates the form described by the draft, everything or nothing:
+     * <ul>
+     * <li>a blank form: the form, its messages, its steps and the transitions linking them in order;</li>
+     * <li>a copy: the copy of the source form, with its steps, questions, transitions and controls, then given the settings of the draft;</li>
+     * </ul>
+     * then its link to an access control and, for a form using the breadcrumb accordion, its configuration listing every step in order.
      *
      * @param draft
      *            the wizard draft, whose steps are valid
      * @param locale
-     *            the locale, used to import the step templates
+     *            the locale, used to import the step templates and to read the source form
      * @return the identifier of the created form
      * @throws FormWizardException
-     *             if a step template cannot be imported
+     *             if a step template or the source form cannot be imported
      */
     @Transactional
     public int createForm( FormWizardDraft draft, Locale locale )
     {
         try
         {
-            Form form = FormHome.create( draft.getForm( ) );
-            int nIdForm = form.getId( );
-
-            FormMessage formMessage = draft.getFormMessage( );
-            formMessage.setIdForm( nIdForm );
-            FormMessageHome.create( formMessage );
+            int nIdForm;
+            List<Integer> listIdSteps;
+            if ( draft.isCopy( ) )
+            {
+                nIdForm = copyForm( draft, locale );
+                listIdSteps = findStepsInOrder( nIdForm );
+            }
+            else
+            {
+                nIdForm = createBlankForm( draft );
+                listIdSteps = addSteps( nIdForm, draft, locale );
+            }
 
             if ( draft.getIdAccessControl( ) != -1 && _accessControlService.isAvailable( ) )
             {
                 _accessControlService.linkResourceToAccessControl( nIdForm, Form.RESOURCE_TYPE, draft.getIdAccessControl( ) );
             }
-
-            int nIdPreviousStep = addStep( nIdForm, draft.getFirstStep( ), 0, true, !draft.isMultiStep( ), locale );
-            if ( draft.isMultiStep( ) )
+            if ( _breadcrumbAccordionConfigService.isBreadcrumbAccordion( draft.getForm( ).getBreadcrumbName( ) ) )
             {
-                for ( WizardStepDraft stepDraft : draft.getIntermediateSteps( ) )
-                {
-                    nIdPreviousStep = addStep( nIdForm, stepDraft, nIdPreviousStep, false, false, locale );
-                }
-                addStep( nIdForm, draft.getLastStep( ), nIdPreviousStep, false, true, locale );
+                _breadcrumbAccordionConfigService.create( nIdForm, listIdSteps );
             }
             return nIdForm;
         }
@@ -259,6 +427,81 @@ public class FormWizardService
             _formsCacheService.resetCache( );
             throw e;
         }
+    }
+
+    /**
+     * Creates a blank form and its messages
+     *
+     * @return the identifier of the form
+     */
+    private static int createBlankForm( FormWizardDraft draft )
+    {
+        Form form = FormHome.create( draft.getForm( ) );
+        FormMessage formMessage = draft.getFormMessage( );
+        formMessage.setIdForm( form.getId( ) );
+        FormMessageHome.create( formMessage );
+        return form.getId( );
+    }
+
+    /**
+     * Copies the source form, as the copy action of the forms list does, then gives the copy the settings of the draft. The other settings of the source
+     * form (captcha, restrictions not offered by the wizard, export configuration...) are kept.
+     *
+     * @return the identifier of the copy
+     */
+    private int copyForm( FormWizardDraft draft, Locale locale )
+    {
+        int nIdForm;
+        try
+        {
+            nIdForm = _formJsonService.jsonImportForm( _formJsonService.jsonExportForm( draft.getIdSourceForm( ) ), locale );
+        }
+        catch( JsonProcessingException | FormJsonImportException e )
+        {
+            throw new FormWizardException( MESSAGE_ERROR_COPY, e );
+        }
+
+        Form form = FormHome.findByPrimaryKey( nIdForm );
+        Form settings = draft.getForm( );
+        form.setTitle( settings.getTitle( ) );
+        form.setDescription( settings.getDescription( ) );
+        form.setBreadcrumbName( settings.getBreadcrumbName( ) );
+        form.setAvailabilityStartDate( settings.getAvailabilityStartDate( ) );
+        form.setAvailabilityEndDate( settings.getAvailabilityEndDate( ) );
+        form.setWorkgroup( settings.getWorkgroup( ) );
+        form.setIdWorkflow( settings.getIdWorkflow( ) );
+        form.setAuthentificationNeeded( settings.isAuthentificationNeeded( ) );
+        form.setOneResponseByUser( settings.isOneResponseByUser( ) );
+        form.setDisplaySummary( settings.isDisplaySummary( ) );
+        FormHome.update( form );
+
+        FormMessage formMessage = FormMessageHome.findByForm( nIdForm );
+        formMessage.setEndMessageDisplay( draft.getFormMessage( ).getEndMessageDisplay( ) );
+        formMessage.setEndMessage( draft.getFormMessage( ).getEndMessage( ) );
+        FormMessageHome.update( formMessage );
+        return nIdForm;
+    }
+
+    /**
+     * Adds the steps of the draft to a blank form, linked in order by transitions
+     *
+     * @return the identifiers of the steps, in order
+     */
+    private List<Integer> addSteps( int nIdForm, FormWizardDraft draft, Locale locale )
+    {
+        List<Integer> listIdSteps = new ArrayList<>( );
+        int nIdPreviousStep = addStep( nIdForm, draft.getFirstStep( ), 0, true, !draft.isMultiStep( ), locale );
+        listIdSteps.add( nIdPreviousStep );
+        if ( draft.isMultiStep( ) )
+        {
+            for ( WizardStepDraft stepDraft : draft.getIntermediateSteps( ) )
+            {
+                nIdPreviousStep = addStep( nIdForm, stepDraft, nIdPreviousStep, false, false, locale );
+                listIdSteps.add( nIdPreviousStep );
+            }
+            listIdSteps.add( addStep( nIdForm, draft.getLastStep( ), nIdPreviousStep, false, true, locale ) );
+        }
+        return listIdSteps;
     }
 
     /**
@@ -360,6 +603,18 @@ public class FormWizardService
         }
     }
 
+    /**
+     * Tells whether the user can copy a form: a form of their workgroups they may modify
+     */
+    private static boolean isCopyable( Form form, User user )
+    {
+        return form != null && AdminWorkgroupService.isAuthorized( form, user )
+                && RBACService.isAuthorized( Form.RESOURCE_TYPE, String.valueOf( form.getId( ) ), FormsResourceIdService.PERMISSION_MODIFY, user );
+    }
+
+    /**
+     * The title of a step template still offered, null if it is no longer offered
+     */
     private static String findTemplateTitle( ReferenceList listTemplates, int nIdTemplate )
     {
         String strId = String.valueOf( nIdTemplate );

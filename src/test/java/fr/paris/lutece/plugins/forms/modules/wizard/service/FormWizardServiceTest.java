@@ -54,6 +54,7 @@ import fr.paris.lutece.plugins.forms.business.Step;
 import fr.paris.lutece.plugins.forms.business.StepHome;
 import fr.paris.lutece.plugins.forms.business.Transition;
 import fr.paris.lutece.plugins.forms.business.TransitionHome;
+import fr.paris.lutece.plugins.forms.modules.wizard.business.BreadcrumbAccordionTestTable;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.FormWizardDraft;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.WizardStepDraft;
 import fr.paris.lutece.plugins.forms.service.FormService;
@@ -68,6 +69,7 @@ import jakarta.inject.Inject;
 public class FormWizardServiceTest extends LuteceTestCase
 {
     private static final String BREADCRUMB = "forms.horizontalBreadcrumb";
+    private static final String BREADCRUMB_ACCORDION = "forms-breadcrumbaccordion.breadcrumbAccordion";
     private static final String TITLE_PREFIX = "wizard_test_";
 
     @Inject
@@ -78,6 +80,8 @@ public class FormWizardServiceTest extends LuteceTestCase
     private FormJsonService _formJsonService;
     @Inject
     private TestStepTemplateProvider _templateProvider;
+    @Inject
+    private TestBreadcrumbAccordionConfigService _accordionService;
 
     private final List<Integer> _listCreatedForms = new ArrayList<>( );
 
@@ -88,6 +92,8 @@ public class FormWizardServiceTest extends LuteceTestCase
     public void resetTemplate( )
     {
         _templateProvider.setTemplate( null );
+        _accordionService.setModuleEnabled( false );
+        BreadcrumbAccordionTestTable.create( );
     }
 
     /**
@@ -99,9 +105,11 @@ public class FormWizardServiceTest extends LuteceTestCase
         for ( int nIdForm : _listCreatedForms )
         {
             _formService.removeForm( nIdForm, new AdminUser( ) );
+            BreadcrumbAccordionTestTable.delete( nIdForm );
         }
         _listCreatedForms.clear( );
         _templateProvider.setTemplate( null );
+        _accordionService.setModuleEnabled( false );
     }
 
     /**
@@ -125,6 +133,223 @@ public class FormWizardServiceTest extends LuteceTestCase
         assertTrue( listSteps.get( 0 ).isFinal( ) );
         assertEquals( "The only step", listSteps.get( 0 ).getTitle( ) );
         assertTrue( TransitionHome.getTransitionsListFromForm( nIdForm ).isEmpty( ) );
+    }
+
+    /**
+     * A form with the breadcrumb accordion is created when the module forms-breadcrumbaccordion is not there: no configuration is written
+     */
+    @Test
+    public void testCreateFormWithBreadcrumbAccordionWithoutTheModule( )
+    {
+        FormWizardDraft draft = newDraft( "accordion_absent", false );
+        draft.getForm( ).setBreadcrumbName( BREADCRUMB_ACCORDION );
+        draft.setFirstStep( newStep( "The only step" ) );
+
+        int nIdForm = create( draft );
+
+        assertEquals( BREADCRUMB_ACCORDION, FormHome.findByPrimaryKey( nIdForm ).getBreadcrumbName( ) );
+        assertEquals( 1, StepHome.getStepsListByForm( nIdForm ).size( ) );
+        assertTrue( BreadcrumbAccordionTestTable.select( nIdForm ).isEmpty( ) );
+    }
+
+    /**
+     * The breadcrumb accordion of a single step form shows its one step
+     */
+    @Test
+    public void testCreateSingleStepFormWritesBreadcrumbAccordion( )
+    {
+        _accordionService.setModuleEnabled( true );
+        FormWizardDraft draft = newDraft( "accordion_single", false );
+        draft.getForm( ).setBreadcrumbName( BREADCRUMB_ACCORDION );
+        draft.setFirstStep( newStep( "The only step" ) );
+
+        int nIdForm = create( draft );
+
+        int nIdStep = StepHome.getStepsListByForm( nIdForm ).get( 0 ).getId( );
+        assertEquals( List.of( nIdStep + ":1" ), BreadcrumbAccordionTestTable.select( nIdForm ) );
+    }
+
+    /**
+     * The breadcrumb accordion of a multiple steps form shows every step in the order of the transitions, a step imported from a template included
+     *
+     * @throws Exception
+     *             if the template cannot be exported
+     */
+    @Test
+    public void testCreateMultiStepFormWritesBreadcrumbAccordionInOrder( ) throws Exception
+    {
+        offerTemplate( );
+        _accordionService.setModuleEnabled( true );
+        FormWizardDraft draft = newDraft( "accordion_multi", true );
+        draft.getForm( ).setBreadcrumbName( BREADCRUMB_ACCORDION );
+        draft.setFirstStep( newStep( "First" ) );
+        draft.getIntermediateSteps( ).add( newStep( "Middle" ) );
+        draft.getIntermediateSteps( ).add( newTemplateStep( ) );
+        draft.setLastStep( newStep( "Last" ) );
+        assertTrue( _formWizardService.validateSteps( draft, Locale.ENGLISH ).isEmpty( ) );
+
+        int nIdForm = create( draft );
+
+        List<String> listExpected = new ArrayList<>( );
+        int nPosition = 1;
+        for ( int nIdStep : followChainIds( nIdForm ) )
+        {
+            listExpected.add( nIdStep + ":" + nPosition++ );
+        }
+        assertEquals( 4, listExpected.size( ) );
+        assertEquals( listExpected, BreadcrumbAccordionTestTable.select( nIdForm ) );
+    }
+
+    /**
+     * A form with another breadcrumb gets no accordion configuration, even when the module is enabled
+     */
+    @Test
+    public void testCreateFormWithOtherBreadcrumbWritesNoBreadcrumbAccordion( )
+    {
+        _accordionService.setModuleEnabled( true );
+        FormWizardDraft draft = newDraft( "accordion_other", false );
+        draft.setFirstStep( newStep( "The only step" ) );
+
+        int nIdForm = create( draft );
+
+        assertTrue( BreadcrumbAccordionTestTable.select( nIdForm ).isEmpty( ) );
+    }
+
+    /**
+     * The settings chosen in the wizard are given to a blank form
+     */
+    @Test
+    public void testCreateFormKeepsSettings( )
+    {
+        FormWizardDraft draft = newDraft( "settings", false );
+        draft.setFirstStep( newStep( "The only step" ) );
+        draft.getForm( ).setAuthentificationNeeded( true );
+        draft.getForm( ).setOneResponseByUser( true );
+        draft.getForm( ).setDisplaySummary( false );
+
+        Form form = FormHome.findByPrimaryKey( create( draft ) );
+
+        assertTrue( form.isAuthentificationNeeded( ) );
+        assertTrue( form.isOneResponseByUser( ) );
+        assertFalse( form.isDisplaySummary( ) );
+    }
+
+    /**
+     * Without a workflow service, only "no workflow" is offered
+     */
+    @Test
+    public void testOnlyNoWorkflowIsOfferedWithoutWorkflowService( )
+    {
+        assertTrue( _formWizardService.isWorkflowOffered( 0, new AdminUser( ), Locale.ENGLISH ) );
+        assertTrue( _formWizardService.isWorkflowOffered( -1, new AdminUser( ), Locale.ENGLISH ) );
+        assertFalse( _formWizardService.isWorkflowOffered( 12, new AdminUser( ), Locale.ENGLISH ) );
+    }
+
+    /**
+     * A form that does not exist cannot be copied
+     */
+    @Test
+    public void testMissingFormIsNotCopyable( )
+    {
+        assertFalse( _formWizardService.isCopyable( 0, new AdminUser( ) ) );
+        assertFalse( _formWizardService.isCopyable( Integer.MAX_VALUE, new AdminUser( ) ) );
+    }
+
+    /**
+     * The draft of a copy takes the settings of the source form, the title of a copy and no availability dates
+     */
+    @Test
+    public void testPrefillFromSource( )
+    {
+        int nIdSource = createSource( );
+
+        FormWizardDraft draft = new FormWizardDraft( );
+        _formWizardService.prefillFromSource( draft, nIdSource, new AdminUser( ), Locale.ENGLISH );
+
+        assertTrue( draft.isCopy( ) );
+        assertEquals( nIdSource, draft.getIdSourceForm( ) );
+        assertTrue( draft.getForm( ).getTitle( ).contains( TITLE_PREFIX + "source_multi" ) );
+        assertEquals( BREADCRUMB, draft.getForm( ).getBreadcrumbName( ) );
+        assertTrue( draft.getForm( ).isAuthentificationNeeded( ) );
+        assertTrue( draft.getForm( ).isOneResponseByUser( ) );
+        assertNull( draft.getForm( ).getAvailabilityStartDate( ) );
+        assertTrue( draft.getFormMessage( ).getEndMessageDisplay( ) );
+        assertEquals( "Thanks", draft.getFormMessage( ).getEndMessage( ) );
+    }
+
+    /**
+     * A copy brings the steps and transitions of the source form, takes the information and the settings of the draft, and leaves the source form as it
+     * was
+     */
+    @Test
+    public void testCopyForm( )
+    {
+        int nIdSource = createSource( );
+        FormWizardDraft draft = new FormWizardDraft( );
+        _formWizardService.prefillFromSource( draft, nIdSource, new AdminUser( ), Locale.ENGLISH );
+        draft.getForm( ).setTitle( TITLE_PREFIX + "copy" );
+        draft.getForm( ).setDescription( "The copy" );
+        draft.getForm( ).setAuthentificationNeeded( false );
+        draft.getForm( ).setDisplaySummary( false );
+        draft.getFormMessage( ).setEndMessage( "Thanks for the copy" );
+
+        int nIdCopy = create( draft );
+
+        assertNotEquals( nIdSource, nIdCopy );
+        Form copy = FormHome.findByPrimaryKey( nIdCopy );
+        assertEquals( TITLE_PREFIX + "copy", copy.getTitle( ) );
+        assertEquals( "The copy", copy.getDescription( ) );
+        assertFalse( copy.isAuthentificationNeeded( ) );
+        assertTrue( copy.isOneResponseByUser( ) );
+        assertFalse( copy.isDisplaySummary( ) );
+        assertEquals( "Thanks for the copy", FormMessageHome.findByForm( nIdCopy ).getEndMessage( ) );
+        assertEquals( List.of( "First", "Middle", "Last" ), followChain( nIdCopy ) );
+
+        Form source = FormHome.findByPrimaryKey( nIdSource );
+        assertEquals( TITLE_PREFIX + "source_multi", source.getTitle( ) );
+        assertTrue( source.isAuthentificationNeeded( ) );
+        assertEquals( "Thanks", FormMessageHome.findByForm( nIdSource ).getEndMessage( ) );
+    }
+
+    /**
+     * The breadcrumb accordion of a copy shows the copied steps in the order of the transitions
+     */
+    @Test
+    public void testCopyFormWritesBreadcrumbAccordionInOrder( )
+    {
+        _accordionService.setModuleEnabled( true );
+        int nIdSource = createSource( );
+        FormWizardDraft draft = new FormWizardDraft( );
+        _formWizardService.prefillFromSource( draft, nIdSource, new AdminUser( ), Locale.ENGLISH );
+        draft.getForm( ).setBreadcrumbName( BREADCRUMB_ACCORDION );
+
+        int nIdCopy = create( draft );
+
+        List<String> listExpected = new ArrayList<>( );
+        int nPosition = 1;
+        for ( int nIdStep : followChainIds( nIdCopy ) )
+        {
+            listExpected.add( nIdStep + ":" + nPosition++ );
+        }
+        assertEquals( 3, listExpected.size( ) );
+        assertEquals( listExpected, BreadcrumbAccordionTestTable.select( nIdCopy ) );
+    }
+
+    /**
+     * The steps of a form come in the order of the transitions, then the steps no transition reaches
+     */
+    @Test
+    public void testFindStepsInOrderAppendsUnreachedSteps( )
+    {
+        int nIdForm = createSource( );
+        Step orphan = new Step( );
+        orphan.setIdForm( nIdForm );
+        orphan.setTitle( "Orphan" );
+        StepHome.create( orphan );
+
+        List<Integer> listExpected = new ArrayList<>( followChainIds( nIdForm ) );
+        listExpected.add( orphan.getId( ) );
+        assertEquals( listExpected, _formWizardService.findStepsInOrder( nIdForm ) );
     }
 
     /**
@@ -323,6 +548,36 @@ public class FormWizardServiceTest extends LuteceTestCase
             step = listTransitions.isEmpty( ) ? null : StepHome.findByPrimaryKey( listTransitions.get( 0 ).getNextStep( ) );
         }
         return listTitles;
+    }
+
+    /**
+     * A multiple steps form created by the wizard (first, middle, last), requiring authentication and one response by user, to be copied
+     */
+    private int createSource( )
+    {
+        FormWizardDraft draft = newDraft( "source_multi", true );
+        draft.setFirstStep( newStep( "First" ) );
+        draft.getIntermediateSteps( ).add( newStep( "Middle" ) );
+        draft.setLastStep( newStep( "Last" ) );
+        draft.getForm( ).setAuthentificationNeeded( true );
+        draft.getForm( ).setOneResponseByUser( true );
+        return create( draft );
+    }
+
+    /**
+     * The identifiers of the steps met from the initial step, following the first transition of each step
+     */
+    private static List<Integer> followChainIds( int nIdForm )
+    {
+        List<Integer> listIds = new ArrayList<>( );
+        Step step = StepHome.getInitialStep( nIdForm );
+        while ( step != null && listIds.size( ) < 10 )
+        {
+            listIds.add( step.getId( ) );
+            List<Transition> listTransitions = TransitionHome.getTransitionsListFromStep( step.getId( ) );
+            step = listTransitions.isEmpty( ) ? null : StepHome.findByPrimaryKey( listTransitions.get( 0 ).getNextStep( ) );
+        }
+        return listIds;
     }
 
     /**

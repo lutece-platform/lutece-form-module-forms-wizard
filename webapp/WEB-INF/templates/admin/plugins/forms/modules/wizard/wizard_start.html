@@ -1,0 +1,28 @@
+<#include "/admin/plugins/forms/modules/wizard/wizard_commons.html" />
+<@wizardScreen step=1 action='saveStart' screen='start' screenIcon='file-plus'>
+    <@fieldSet legend='#i18n{module.forms.wizard.start.title}' hideLegend=['all'] class='mb-0'>
+        <@radioButton name='start' id='start_blank' value='blank' labelKey='#i18n{module.forms.wizard.start.labelBlank}' checked=!draft.copy params={"aria-describedby": "start_blank_help"} />
+        <@p id='start_blank_help' class='text-secondary small ms-4 mb-3'>#i18n{module.forms.wizard.start.labelBlank.help}</@p>
+        <#if source_form_list?has_content>
+        <@radioButton name='start' id='start_copy' value='copy' labelKey='#i18n{module.forms.wizard.start.labelCopy}' checked=draft.copy params={"aria-describedby": "start_copy_help"} />
+        <@p id='start_copy_help' class='text-secondary small ms-4 mb-2'>#i18n{module.forms.wizard.start.labelCopy.help}</@p>
+        <@div id='sourceFormGroup' class='ms-4 ${draft.copy?then("", "d-none")}'>
+            <@formGroup labelFor='id_source_form' labelKey='#i18n{module.forms.wizard.start.labelSourceForm}' rows=2 class='mb-0'>
+                <@select name='id_source_form' id='id_source_form' items=source_form_list default_value='${draft.idSourceForm?c}' />
+            </@formGroup>
+        </@div>
+        <#else>
+        <@radioButton name='start' id='start_copy' value='copy' labelKey='#i18n{module.forms.wizard.start.labelCopy}' disabled=true params={"aria-describedby": "start_copy_help"} />
+        <@p id='start_copy_help' class='text-secondary small ms-4 mb-0'>#i18n{module.forms.wizard.start.labelNoSourceForm}</@p>
+        </#if>
+    </@fieldSet>
+</@wizardScreen>
+<#if source_form_list?has_content>
+<script>
+document.addEventListener( 'DOMContentLoaded', () => {
+    const copy = document.getElementById( 'start_copy' );
+    const sourceFormGroup = document.getElementById( 'sourceFormGroup' );
+    document.querySelectorAll( 'input[name="start"]' ).forEach( radio => radio.addEventListener( 'change', () => sourceFormGroup.classList.toggle( 'd-none', !copy.checked ) ) );
+} );
+</script>
+</#if>

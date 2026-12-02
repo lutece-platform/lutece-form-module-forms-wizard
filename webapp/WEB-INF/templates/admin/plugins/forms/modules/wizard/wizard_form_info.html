@@ -1,5 +1,8 @@
 <#include "/admin/plugins/forms/modules/wizard/wizard_commons.html" />
-<@wizardScreen step=1 action='saveFormInfo' screen='formInfo' screenIcon='forms'>
+<@wizardScreen step=2 action='saveFormInfo' screen='formInfo' screenIcon='forms'>
+    <#if source_form??>
+    <@alert color='info' class='mb-4'>#i18n{module.forms.wizard.formInfo.labelCopyOf} « ${source_form.title} ». #i18n{module.forms.wizard.formInfo.labelCopyOf.help}</@alert>
+    </#if>
     <@row>
         <@columns md=6>
             <@formGroup labelFor='title' labelKey='#i18n{forms.modify_form.labelTitle}' helpKey='#i18n{forms.modify_form.labelTitle.help}' mandatory=true rows=2>
@@ -52,6 +55,33 @@
             </@formGroup>
         </@columns>
         </#if>
+    </@row>
+    <#-- Main settings, the same fields as the forms creation screen -->
+    <@row>
+        <#if workflow_list?size gt 1>
+        <@columns md=6>
+            <@formGroup labelFor='idWorkflow' labelKey='#i18n{forms.modify_form.workflow.label}' rows=2>
+                <@select name='idWorkflow' id='idWorkflow' items=workflow_list default_value='${form.idWorkflow?c}' />
+            </@formGroup>
+        </@columns>
+        </#if>
+        <@columns md=6>
+            <@formGroup labelKey='#i18n{forms.create_form.labelDisplaySummary}' hideLabel=['all'] helpKey='#i18n{forms.create_form.labelDisplaySummary.help}' rows=2>
+                <@checkBox orientation='switch' labelKey='#i18n{forms.create_form.labelDisplaySummary}' name='displaySummary' id='displaySummary' value='1' checked=form.displaySummary />
+            </@formGroup>
+        </@columns>
+    </@row>
+    <@row>
+        <@columns md=6>
+            <@formGroup labelKey='#i18n{forms.create_form.labelAuthentificationNeeded}' hideLabel=['all'] helpKey='#i18n{forms.create_form.labelAuthentificationNeeded.help}' rows=2>
+                <@checkBox orientation='switch' labelKey='#i18n{forms.create_form.labelAuthentificationNeeded}' name='authentificationNeeded' id='authentificationNeeded' value='1' checked=form.authentificationNeeded />
+            </@formGroup>
+        </@columns>
+        <@columns md=6>
+            <@formGroup labelKey='#i18n{forms.create_form.labelLimitNumberResponse}' hideLabel=['all'] helpKey='#i18n{forms.create_form.labelLimitNumberResponse.help}' rows=2>
+                <@checkBox orientation='switch' labelKey='#i18n{forms.create_form.labelLimitNumberResponse}' name='oneResponseByUser' id='oneResponseByUser' value='1' checked=form.oneResponseByUser />
+            </@formGroup>
+        </@columns>
     </@row>
     <@formGroup labelKey='#i18n{forms.create_form.labelEndMessageDisplay}' hideLabel=['all'] helpKey='#i18n{forms.create_form.labelEndMessageDisplay.help}' rows=2>
         <@checkBox orientation='switch' labelKey='#i18n{forms.create_form.labelEndMessageDisplay}' name='endMessageDisplay' id='endMessageDisplay' value='1' checked=formMessage.endMessageDisplay />

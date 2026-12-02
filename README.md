@@ -7,13 +7,19 @@ create a form in the back office.
 
 Without it, creating a usable form takes several separate screens: create the form, open its steps, create a first
 step and a last step, link them with transitions, then open the builder. The wizard groups these operations in one
-flow of four screens and leaves the administrator in the forms builder, ready to add the questions.
+flow and leaves the administrator in the forms builder, ready to add the questions.
 
 ## Features
 
-* **Form information**: title, breadcrumb, description and end message of the form.
-* **Structure**: a single-step form, or a multiple-steps form.
-* **Steps**: the first step, the last step and any number of intermediate steps, which can be reordered or removed.
+* **Start**: a blank form, or a **copy of an existing form** the administrator may modify (its workgroup and the
+  modify permission), with its steps, questions, transitions and controls. A copy goes straight from the form
+  information to the summary.
+* **Form information**: title, breadcrumb, description, availability dates, workgroup, access control, end message,
+  and the main settings: **workflow** (when a workflow plugin is installed), **authentication required**, **one
+  response per user** and **summary page**. For a copy, the screen is filled with the settings of the source form,
+  except its availability dates, as the copy action of the forms list does.
+* **Structure** (blank form): a single-step form, or a multiple-steps form.
+* **Steps** (blank form): the first step, the last step and any number of intermediate steps, which can be reordered or removed.
   An intermediate step starts empty or from a **step template** when a template provider is installed
   (for example module-forms-template).
 * **Summary**: a read-only recap with links back to each screen, then the creation of the form.
@@ -21,9 +27,14 @@ flow of four screens and leaves the administrator in the forms builder, ready to
 The steps are chained by linear transitions: first step → intermediate steps → last step. Conditional transitions
 and controls are still configured in the forms screens.
 
+When the form uses the **breadcrumb accordion** (module-forms-breadcrumbaccordion, enabled), the wizard also creates
+its configuration: every step of the form, to complete in the order of the transitions (for a copy: from the initial
+step along the transitions, then the steps no transition reaches). It can be changed afterwards
+in the breadcrumb accordion screen. The wizard does not depend on that module: without it, nothing is written.
+
 The draft of the wizard is kept in the administrator's session. Nothing is written to the database before the
-confirmation, and the form, its steps, its transitions and the imported templates are then created in a single
-transaction: a failure leaves no half-built form. The module has no database table of its own.
+confirmation, and the form, its steps, its transitions, the imported templates (or the copy) are then created in a
+single transaction: a failure leaves no half-built form. The module has no database table of its own.
 
 ## Installation
 
@@ -44,7 +55,8 @@ Then enable the `forms-wizard` plugin in the back office (**System > Plugins man
 
 * Lutece core 8
 * plugin-forms 4.1.0 or later, which provides the `IFormCreationActionProvider` extension point used to show the
-  wizard button
+  wizard button, and `FormJsonService.jsonImportForm` returning the identifier of the imported form, used by the copy
+* Optional: a workflow plugin (plugin-workflow), to choose the workflow of the form
 * Optional: a step template provider (`IStepTemplateProvider`), such as module-forms-template, to build
   intermediate steps from templates. Without one, the template choice is simply not shown.
 

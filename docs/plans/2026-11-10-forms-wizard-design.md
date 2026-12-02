@@ -177,8 +177,9 @@ the field labels, the single/multiple choice, empty/template choice, the summary
 ## Out of scope
 
 - Conditional transitions, controls, branching between steps
-- Templates for the first/last steps
-- Workflow, category, availability dates, captcha, authentication, and other form parameters (set later in the forms screens)
+- Category, captcha, maximum number of responses and the other form parameters (set later in the forms screens).
+  Since 2026-12-01 the wizard offers the workflow, authentication, one response per user and the summary page, and a
+  start screen to copy an existing form (see the README); the first/last steps can come from a template.
 - Saving the draft in the database / resuming a wizard in another session
 - Front-office changes
 

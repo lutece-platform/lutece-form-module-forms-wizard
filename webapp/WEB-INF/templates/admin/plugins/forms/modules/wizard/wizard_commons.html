@@ -3,15 +3,16 @@ Frame of a wizard screen, after the Tabler wizard (preview.tabler.io/wizard.html
 introduction, a section label naming the step, the fields, then under the card the progress bar and the buttons.
 Every button of a screen posts the same action; the "operation" parameter tells them apart.
 Parameters:
-@param - step - number - required - the number of the screen, 1 to 4
+@param - step - number - required - the number of the screen, from 1 to wizard_step_count (5 for a blank form, 3 for a copy)
 @param - action - string - required - the action posted by the screen
-@param - screen - string - required - the i18n group of the screen (formInfo, structure, steps, summary)
+@param - screen - string - required - the i18n group of the screen (start, formInfo, structure, steps, summary)
 @param - screenIcon - string - required - the Tabler icon of the screen
 @param - nextLabel - string - optional - the label of the main button
 @param - nextIcon - string - optional - the icon of the main button
 -->
 <#macro wizardScreen step action screen screenIcon nextLabel='#i18n{module.forms.wizard.wizard.buttonContinue}' nextIcon='arrow-right'>
-<#assign wizardStepCount = 4 />
+<#assign wizardStepCount = wizard_step_count!5 />
+<#assign wizardProgress = (step * 100 / wizardStepCount)?round />
 <@pageContainer>
     <@pageColumn>
         <@pageHeader title='#i18n{module.forms.wizard.wizard.heading}'>
@@ -36,8 +37,8 @@ Parameters:
                 </@div>
                 <@div class='row align-items-center mt-3'>
                     <@div class='col-4'>
-                        <@div class='progress' params={"role": "progressbar", "aria-label": "#i18n{module.forms.wizard.wizard.labelProgress}", "aria-valuenow": "${step * 25}", "aria-valuemin": "0", "aria-valuemax": "100"}>
-                            <@div class='progress-bar w-${(step * 25)?c}' />
+                        <@div class='progress' params={"role": "progressbar", "aria-label": "#i18n{module.forms.wizard.wizard.labelProgress}", "aria-valuenow": "${wizardProgress?c}", "aria-valuemin": "0", "aria-valuemax": "100"}>
+                            <div class="progress-bar" style="width: ${wizardProgress?c}%"></div>
                         </@div>
                     </@div>
                     <@div class='col'>

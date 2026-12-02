@@ -50,6 +50,8 @@ public class FormWizardDraft implements Serializable
     private Form _form = new Form( );
     private FormMessage _formMessage = new FormMessage( );
     private int _nIdAccessControl = -1;
+    private int _nIdSourceForm;
+    private boolean _bStartDone;
     private boolean _bFormInfoDone;
     private boolean _bStructureDone;
     private boolean _bMultiStep;
@@ -107,6 +109,48 @@ public class FormWizardDraft implements Serializable
     public void setIdAccessControl( int nIdAccessControl )
     {
         _nIdAccessControl = nIdAccessControl;
+    }
+
+    /**
+     * @return the form copied by the wizard, 0 for a new blank form
+     */
+    public int getIdSourceForm( )
+    {
+        return _nIdSourceForm;
+    }
+
+    /**
+     * @param nIdSourceForm
+     *            the form copied by the wizard, 0 for a new blank form
+     */
+    public void setIdSourceForm( int nIdSourceForm )
+    {
+        _nIdSourceForm = nIdSourceForm;
+    }
+
+    /**
+     * @return true if the wizard copies an existing form rather than creating a blank one
+     */
+    public boolean isCopy( )
+    {
+        return _nIdSourceForm > 0;
+    }
+
+    /**
+     * @return true if the start screen (blank form or copy) is completed
+     */
+    public boolean isStartDone( )
+    {
+        return _bStartDone;
+    }
+
+    /**
+     * @param bStartDone
+     *            true if the start screen (blank form or copy) is completed
+     */
+    public void setStartDone( boolean bStartDone )
+    {
+        _bStartDone = bStartDone;
     }
 
     /**

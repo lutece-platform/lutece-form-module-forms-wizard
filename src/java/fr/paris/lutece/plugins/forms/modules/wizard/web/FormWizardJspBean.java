@@ -36,13 +36,17 @@ package fr.paris.lutece.plugins.forms.modules.wizard.web;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 
 import fr.paris.lutece.api.user.User;
 import fr.paris.lutece.plugins.forms.business.Form;
+import fr.paris.lutece.plugins.forms.business.FormHome;
 import fr.paris.lutece.plugins.forms.business.FormMessage;
+import fr.paris.lutece.plugins.forms.business.StepHome;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.FormWizardDraft;
 import fr.paris.lutece.plugins.forms.modules.wizard.business.WizardStepDraft;
 import fr.paris.lutece.plugins.forms.modules.wizard.service.FormWizardException;
@@ -71,7 +75,8 @@ import jakarta.inject.Named;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * The form creation wizard: form information, single or multiple steps, the steps, then a summary before the creation
+ * The form creation wizard: a blank form or the copy of a form, the form information, then for a blank form single or multiple steps and the steps,
+ * then a summary before the creation
  */
 @SessionScoped
 @Named
@@ -81,6 +86,8 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final long serialVersionUID = 1L;
 
     // Views and actions: each screen posts to one action, the buttons of a screen being told apart by the operation parameter
+    private static final String VIEW_START = "start";
+    private static final String ACTION_SAVE_START = "saveStart";
     private static final String VIEW_FORM_INFO = "formInfo";
     private static final String ACTION_SAVE_FORM_INFO = "saveFormInfo";
     private static final String VIEW_STRUCTURE = "structure";
@@ -91,6 +98,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final String ACTION_CREATE_FORM = "createForm";
 
     // Templates
+    private static final String TEMPLATE_START = "/admin/plugins/forms/modules/wizard/wizard_start.html";
     private static final String TEMPLATE_FORM_INFO = "/admin/plugins/forms/modules/wizard/wizard_form_info.html";
     private static final String TEMPLATE_STRUCTURE = "/admin/plugins/forms/modules/wizard/wizard_structure.html";
     private static final String TEMPLATE_STEPS = "/admin/plugins/forms/modules/wizard/wizard_steps.html";
@@ -104,6 +112,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final String MESSAGE_ERROR_DATE_START_AFTER_END = "forms.error.form.date.startAfterEnd";
     private static final String MESSAGE_INFO_FORM_CREATED = "module.forms.wizard.message.info.formCreated";
     private static final String MESSAGE_ERROR_ACCESS = "module.forms.wizard.message.error.access";
+    private static final String MESSAGE_ERROR_SOURCE_FORM = "module.forms.wizard.message.error.sourceForm";
 
     // Parameters
     private static final String PARAMETER_INIT = "init";
@@ -115,6 +124,12 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final String PARAMETER_END_MESSAGE = "endMessage";
     private static final String PARAMETER_WORKGROUP = "workgroup";
     private static final String PARAMETER_ID_ACCESS_CONTROL = "id_accesscontrol";
+    private static final String PARAMETER_ID_WORKFLOW = "idWorkflow";
+    private static final String PARAMETER_AUTHENTIFICATION_NEEDED = "authentificationNeeded";
+    private static final String PARAMETER_ONE_RESPONSE_BY_USER = "oneResponseByUser";
+    private static final String PARAMETER_DISPLAY_SUMMARY = "displaySummary";
+    private static final String PARAMETER_START = "start";
+    private static final String PARAMETER_ID_SOURCE_FORM = "id_source_form";
     private static final String PARAMETER_MULTI_STEP = "multi_step";
     private static final String PARAMETER_INTERMEDIATE_COUNT = "intermediate_count";
     // The fields of a step are named <prefix>_type, <prefix>_template, <prefix>_title and <prefix>_description
@@ -133,6 +148,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final String OPERATION_UP = "up_";
     private static final String OPERATION_DOWN = "down_";
     private static final String TYPE_TEMPLATE = "template";
+    private static final String START_COPY = "copy";
 
     // Marks
     private static final String MARK_DRAFT = "draft";
@@ -141,16 +157,23 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private static final String MARK_BREADCRUMB_LIST = "breadcrumb_list";
     private static final String MARK_WORKGROUP_LIST = "workgroup_list";
     private static final String MARK_ACCESS_CONTROL_LIST = "accesscontrol_list";
+    private static final String MARK_WORKFLOW_LIST = "workflow_list";
+    private static final String MARK_SOURCE_FORM_LIST = "source_form_list";
+    private static final String MARK_SOURCE_FORM = "source_form";
+    private static final String MARK_SOURCE_STEPS = "source_steps";
     private static final String MARK_TEMPLATE_AVAILABLE = "template_available";
     private static final String MARK_TEMPLATE_LIST = "template_list";
     private static final String MARK_TEMPLATE_DESCRIPTIONS = "template_descriptions";
     private static final String MARK_TEMPLATE_PREVIEWS = "template_previews";
     private static final String MARK_WIZARD_STEP = "wizard_step";
+    private static final String MARK_WIZARD_STEP_COUNT = "wizard_step_count";
     private static final String MARK_WEBAPP_URL = "webapp_url";
     private static final String MARK_LOCALE = "locale";
 
     private static final String VALIDATION_FORM_ATTRIBUTES_PREFIX = "forms.model.entity.form.attribute.";
     private static final int MAX_INTERMEDIATE_STEPS = 50;
+    private static final int SCREEN_COUNT_BLANK = 5;
+    private static final int SCREEN_COUNT_COPY = 3;
     private static final String URL_FORM_BUILDER = "jsp/admin/plugins/forms/ManageFormBuilder.jsp?view=builder";
 
     @Inject
@@ -159,7 +182,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     private FormWizardDraft _draft;
 
     /**
-     * Screen 1: the form information
+     * Screen 1: a blank form or the copy of an existing form
      *
      * @param request
      *            the request
@@ -169,29 +192,87 @@ public class FormWizardJspBean extends MVCAdminJspBean
      * @throws AccessDeniedException
      *             if the user cannot create a form
      */
-    @View( value = VIEW_FORM_INFO, defaultView = true, securityTokenAction = ACTION_SAVE_FORM_INFO )
-    public String getFormInfo( HttpServletRequest request, Models model ) throws AccessDeniedException
+    @View( value = VIEW_START, defaultView = true, securityTokenAction = ACTION_SAVE_START )
+    public String getStart( HttpServletRequest request, Models model ) throws AccessDeniedException
     {
         checkCreatePermission( );
         if ( _draft == null || Boolean.parseBoolean( request.getParameter( PARAMETER_INIT ) ) )
         {
             _draft = newDraft( );
         }
+        model.put( MARK_SOURCE_FORM_LIST, _formWizardService.getCopyableForms( getUser( ) ) );
+        return getWizardPage( model, 1, TEMPLATE_START );
+    }
+
+    /**
+     * Saves the choice between a blank form and a copy. Choosing another form to copy, or going back to a blank form, starts a new draft: a copy is
+     * filled with the settings of the source form.
+     *
+     * @param request
+     *            the request
+     * @return the form information screen, or the same screen with an error
+     * @throws AccessDeniedException
+     *             if the user cannot create a form
+     */
+    @Action( ACTION_SAVE_START )
+    public String doSaveStart( HttpServletRequest request ) throws AccessDeniedException
+    {
+        checkCreatePermission( );
+        boolean bCopy = START_COPY.equals( request.getParameter( PARAMETER_START ) );
+        int nIdSourceForm = bCopy ? NumberUtils.toInt( request.getParameter( PARAMETER_ID_SOURCE_FORM ), 0 ) : 0;
+        if ( bCopy && !_formWizardService.isCopyable( nIdSourceForm, getUser( ) ) )
+        {
+            addError( MESSAGE_ERROR_SOURCE_FORM, getLocale( ) );
+            return redirectView( request, VIEW_START );
+        }
+        if ( _draft == null || _draft.getIdSourceForm( ) != nIdSourceForm )
+        {
+            _draft = newDraft( );
+            if ( nIdSourceForm > 0 )
+            {
+                _formWizardService.prefillFromSource( _draft, nIdSourceForm, getUser( ), getLocale( ) );
+            }
+        }
+        _draft.setStartDone( true );
+        return redirectView( request, VIEW_FORM_INFO );
+    }
+
+    /**
+     * Screen 2: the form information and its main settings
+     *
+     * @param request
+     *            the request
+     * @param model
+     *            the model
+     * @return the page
+     * @throws AccessDeniedException
+     *             if the user cannot create a form
+     */
+    @View( value = VIEW_FORM_INFO, securityTokenAction = ACTION_SAVE_FORM_INFO )
+    public String getFormInfo( HttpServletRequest request, Models model ) throws AccessDeniedException
+    {
+        checkCreatePermission( );
+        String strMissingView = getMissingView( VIEW_FORM_INFO );
+        if ( strMissingView != null )
+        {
+            return redirectView( request, strMissingView );
+        }
+        putSourceForm( model );
         model.put( MARK_FORM, _draft.getForm( ) );
         model.put( MARK_FORM_MESSAGE, _draft.getFormMessage( ) );
         model.put( MARK_BREADCRUMB_LIST, BreadcrumbManager.getRefListBreadcrumb( ) );
         putAccessLists( model );
         model.put( MARK_WEBAPP_URL, AppPathService.getBaseUrl( request ) );
         model.put( MARK_LOCALE, getLocale( ).getLanguage( ) );
-        return getWizardPage( model, 1, TEMPLATE_FORM_INFO );
+        return getWizardPage( model, 2, TEMPLATE_FORM_INFO );
     }
 
     /**
-     * Saves the form information
+     * Saves the form information and its main settings
      *
      * @param request
      *            the request
-     * @return the next screen, or the same one with the errors
+     * @return the next screen (the structure for a blank form, the summary for a copy), the previous one, or the same one with the errors
      * @throws AccessDeniedException
      *             if the user cannot create a form
      */
@@ -199,9 +280,14 @@ public class FormWizardJspBean extends MVCAdminJspBean
     public String doSaveFormInfo( HttpServletRequest request ) throws AccessDeniedException
     {
         checkCreatePermission( );
-        if ( _draft == null )
+        String strMissingView = getMissingView( VIEW_FORM_INFO );
+        if ( strMissingView != null )
         {
-            _draft = newDraft( );
+            return redirectView( request, strMissingView );
+        }
+        if ( OPERATION_PREVIOUS.equals( request.getParameter( PARAMETER_OPERATION ) ) )
+        {
+            return redirectView( request, VIEW_START );
         }
         Form form = _draft.getForm( );
         form.setTitle( StringUtils.trimToEmpty( request.getParameter( PARAMETER_TITLE ) ) );
@@ -221,6 +307,14 @@ public class FormWizardJspBean extends MVCAdminJspBean
         {
             _draft.setIdAccessControl( nIdAccessControl );
         }
+        int nIdWorkflow = Math.max( NumberUtils.toInt( request.getParameter( PARAMETER_ID_WORKFLOW ), 0 ), 0 );
+        if ( _formWizardService.isWorkflowOffered( nIdWorkflow, getUser( ), getLocale( ) ) )
+        {
+            form.setIdWorkflow( nIdWorkflow );
+        }
+        form.setAuthentificationNeeded( request.getParameter( PARAMETER_AUTHENTIFICATION_NEEDED ) != null );
+        form.setOneResponseByUser( request.getParameter( PARAMETER_ONE_RESPONSE_BY_USER ) != null );
+        form.setDisplaySummary( request.getParameter( PARAMETER_DISPLAY_SUMMARY ) != null );
         // The availability dates are read by the bean binding, as in the forms screens
         Form formPosted = new Form( );
         populate( formPosted, request, getLocale( ) );
@@ -239,11 +333,15 @@ public class FormWizardJspBean extends MVCAdminJspBean
             bValid = false;
         }
         _draft.setFormInfoDone( bValid );
-        return redirectView( request, bValid ? VIEW_STRUCTURE : VIEW_FORM_INFO );
+        if ( !bValid )
+        {
+            return redirectView( request, VIEW_FORM_INFO );
+        }
+        return redirectView( request, _draft.isCopy( ) ? VIEW_SUMMARY : VIEW_STRUCTURE );
     }
 
     /**
-     * Screen 2: a single step or a multiple steps form
+     * Screen 3 of a blank form: a single step or a multiple steps form
      *
      * @param request
      *            the request
@@ -262,7 +360,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
         {
             return redirectView( request, strMissingView );
         }
-        return getWizardPage( model, 2, TEMPLATE_STRUCTURE );
+        return getWizardPage( model, 3, TEMPLATE_STRUCTURE );
     }
 
     /**
@@ -278,9 +376,10 @@ public class FormWizardJspBean extends MVCAdminJspBean
     public String doSaveStructure( HttpServletRequest request ) throws AccessDeniedException
     {
         checkCreatePermission( );
-        if ( _draft == null )
+        String strMissingView = getMissingView( VIEW_STRUCTURE );
+        if ( strMissingView != null )
         {
-            return redirectView( request, VIEW_FORM_INFO );
+            return redirectView( request, strMissingView );
         }
         if ( OPERATION_PREVIOUS.equals( request.getParameter( PARAMETER_OPERATION ) ) )
         {
@@ -303,7 +402,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     }
 
     /**
-     * Screen 3: the steps of the form
+     * Screen 4 of a blank form: the steps of the form
      *
      * @param request
      *            the request
@@ -327,7 +426,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
         model.put( MARK_TEMPLATE_LIST, bTemplateAvailable ? _formWizardService.getStepTemplates( ) : new ReferenceList( ) );
         model.put( MARK_TEMPLATE_DESCRIPTIONS, bTemplateAvailable ? _formWizardService.getStepTemplateDescriptions( ) : Collections.emptyMap( ) );
         model.put( MARK_TEMPLATE_PREVIEWS, bTemplateAvailable ? _formWizardService.getStepTemplatePreviews( ) : Collections.emptyMap( ) );
-        return getWizardPage( model, 3, TEMPLATE_STEPS );
+        return getWizardPage( model, 4, TEMPLATE_STEPS );
     }
 
     /**
@@ -343,9 +442,10 @@ public class FormWizardJspBean extends MVCAdminJspBean
     public String doSaveSteps( HttpServletRequest request ) throws AccessDeniedException
     {
         checkCreatePermission( );
-        if ( _draft == null || !_draft.isStructureDone( ) )
+        String strMissingView = getMissingView( VIEW_STEPS );
+        if ( strMissingView != null )
         {
-            return redirectView( request, VIEW_FORM_INFO );
+            return redirectView( request, strMissingView );
         }
         readSteps( request );
         _draft.setStepsDone( false );
@@ -371,7 +471,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     }
 
     /**
-     * Screen 4: the summary before the creation
+     * Last screen: the summary before the creation (screen 5 of a blank form, 3 of a copy)
      *
      * @param request
      *            the request
@@ -392,7 +492,13 @@ public class FormWizardJspBean extends MVCAdminJspBean
         }
         model.put( MARK_BREADCRUMB_LIST, BreadcrumbManager.getRefListBreadcrumb( ) );
         putAccessLists( model );
-        return getWizardPage( model, 4, TEMPLATE_SUMMARY );
+        putSourceForm( model );
+        if ( _draft.isCopy( ) )
+        {
+            model.put( MARK_SOURCE_STEPS, _formWizardService.findStepsInOrder( _draft.getIdSourceForm( ) ).stream( ).map( StepHome::findByPrimaryKey )
+                    .filter( Objects::nonNull ).collect( Collectors.toList( ) ) );
+        }
+        return getWizardPage( model, _draft.isCopy( ) ? SCREEN_COUNT_COPY : SCREEN_COUNT_BLANK, TEMPLATE_SUMMARY );
     }
 
     /**
@@ -408,24 +514,31 @@ public class FormWizardJspBean extends MVCAdminJspBean
     public String doCreateForm( HttpServletRequest request ) throws AccessDeniedException
     {
         checkCreatePermission( );
-        if ( OPERATION_PREVIOUS.equals( request.getParameter( PARAMETER_OPERATION ) ) )
-        {
-            return redirectView( request, VIEW_STEPS );
-        }
         String strMissingView = getMissingView( VIEW_SUMMARY );
         if ( strMissingView != null )
         {
             return redirectView( request, strMissingView );
         }
+        if ( OPERATION_PREVIOUS.equals( request.getParameter( PARAMETER_OPERATION ) ) )
+        {
+            return redirectView( request, _draft.isCopy( ) ? VIEW_FORM_INFO : VIEW_STEPS );
+        }
+        if ( _draft.isCopy( ) && !_formWizardService.isCopyable( _draft.getIdSourceForm( ), getUser( ) ) )
+        {
+            addError( MESSAGE_ERROR_SOURCE_FORM, getLocale( ) );
+            _draft.setStartDone( false );
+            return redirectView( request, VIEW_START );
+        }
         if ( !isUserWorkgroup( _draft.getForm( ).getWorkgroup( ) )
-                || !_formWizardService.isAccessControlOffered( _draft.getIdAccessControl( ), getUser( ), getLocale( ) ) )
+                || !_formWizardService.isAccessControlOffered( _draft.getIdAccessControl( ), getUser( ), getLocale( ) )
+                || !_formWizardService.isWorkflowOffered( _draft.getForm( ).getIdWorkflow( ), getUser( ), getLocale( ) ) )
         {
             addError( MESSAGE_ERROR_ACCESS, getLocale( ) );
             _draft.setFormInfoDone( false );
             return redirectView( request, VIEW_FORM_INFO );
         }
         // The templates may have changed since the steps screen
-        List<String> listErrors = _formWizardService.validateSteps( _draft, getLocale( ) );
+        List<String> listErrors = _draft.isCopy( ) ? Collections.emptyList( ) : _formWizardService.validateSteps( _draft, getLocale( ) );
         if ( !listErrors.isEmpty( ) )
         {
             listErrors.forEach( this::addError );
@@ -460,6 +573,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     {
         model.put( MARK_DRAFT, _draft );
         model.put( MARK_WIZARD_STEP, nWizardStep );
+        model.put( MARK_WIZARD_STEP_COUNT, _draft.isCopy( ) ? SCREEN_COUNT_COPY : SCREEN_COUNT_BLANK );
         return getPage( PROPERTY_PAGE_TITLE, strTemplate, model );
     }
 
@@ -468,9 +582,21 @@ public class FormWizardJspBean extends MVCAdminJspBean
      */
     private String getMissingView( String strView )
     {
-        if ( _draft == null || !_draft.isFormInfoDone( ) )
+        if ( _draft == null || !_draft.isStartDone( ) )
+        {
+            return VIEW_START;
+        }
+        if ( VIEW_FORM_INFO.equals( strView ) )
+        {
+            return null;
+        }
+        if ( !_draft.isFormInfoDone( ) )
         {
             return VIEW_FORM_INFO;
+        }
+        if ( _draft.isCopy( ) )
+        {
+            return VIEW_SUMMARY.equals( strView ) ? null : VIEW_SUMMARY;
         }
         if ( !VIEW_STRUCTURE.equals( strView ) && !_draft.isStructureDone( ) )
         {
@@ -576,6 +702,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
             draft.getForm( ).setBreadcrumbName( listBreadcrumbs.get( 0 ).getCode( ) );
         }
         draft.getForm( ).setWorkgroup( getDefaultWorkgroup( ) );
+        draft.getForm( ).setDisplaySummary( true );
         draft.getFormMessage( ).setEndMessageDisplay( false );
         draft.getFormMessage( ).setEndMessage( I18nService.getLocalizedString( FormsConstants.FORM_DEFAULT_END_MESSAGE, getLocale( ) ) );
         return draft;
@@ -596,7 +723,7 @@ public class FormWizardJspBean extends MVCAdminJspBean
     }
 
     /**
-     * Puts the workgroups and the access controls the user can choose into the model
+     * Puts the workgroups, the access controls and the workflows the user can choose into the model
      *
      * @param model
      *            the model
@@ -605,6 +732,21 @@ public class FormWizardJspBean extends MVCAdminJspBean
     {
         model.put( MARK_WORKGROUP_LIST, AdminWorkgroupService.getUserWorkgroups( getUser( ), getLocale( ) ) );
         model.put( MARK_ACCESS_CONTROL_LIST, _formWizardService.getAccessControls( getUser( ), getLocale( ) ) );
+        model.put( MARK_WORKFLOW_LIST, _formWizardService.getWorkflows( getUser( ), getLocale( ) ) );
+    }
+
+    /**
+     * Puts the form copied by the wizard into the model, when the wizard copies a form
+     *
+     * @param model
+     *            the model
+     */
+    private void putSourceForm( Models model )
+    {
+        if ( _draft.isCopy( ) )
+        {
+            model.put( MARK_SOURCE_FORM, FormHome.findByPrimaryKey( _draft.getIdSourceForm( ) ) );
+        }
     }
 
     /**

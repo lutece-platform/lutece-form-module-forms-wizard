@@ -47,7 +47,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 @ApplicationScoped
 public class WizardFormCreationActionProvider implements IFormCreationActionProvider
 {
-    public static final String URL_WIZARD = "jsp/admin/plugins/forms/modules/wizard/ManageFormWizard.jsp?view=formInfo&init=true";
+    public static final String URL_WIZARD = "jsp/admin/plugins/forms/modules/wizard/ManageFormWizard.jsp?view=start&init=true";
     private static final String TITLE_KEY = "module.forms.wizard.manageForms.buttonWizard";
     private static final String ICON = "wand";
 
